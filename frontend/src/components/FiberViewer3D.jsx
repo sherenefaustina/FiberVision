@@ -117,68 +117,46 @@ const LAYER_LABELS = {
   core:     'Core',
 }
 
-export default function FiberViewer3D({ fiberType = 'singlemode' }) {
-  const mountRef      = useRef(null)
-  const sceneRef      = useRef({})
-  const [active, setActive]         = useState(null)
-  const [hovered, setHovered]       = useState(null)
-  const [autoRotate, setAutoRotate] = useState(true)
-  const [exploded, setExploded]     = useState(false)
-  const [loaded, setLoaded]         = useState(false)
-
-  // All mutable state lives in refs so the animation loop always sees latest values
-  const autoRef    = useRef(true)
-  const explodeRef = useRef(false)
-  const rotRef     = useRef({ x: 0.3, y: 0 })
-  const dragRef    = useRef({ active: false, startX: 0, startY: 0, lastX: 0, lastY: 0 })
-  const hoveredRef = useRef(null)
-
-  useEffect(() => { autoRef.current = autoRotate }, [autoRotate])
-  useEffect(() => { explodeRef.current = exploded }, [exploded])
-
-  const cfg = FIBER_CONFIGS[fiberType] || FIBER_CONFIGS.singlemode
+// ── Inner canvas component — remounts cleanly on fiberType change ──
+function ThreeCanvas({ fiberType, cfg, autoRef, explodeRef, rotRef, dragRef, hoveredRef, onLoaded, onHover, onSelect }) {
+  const mountRef = useRef(null)
 
   useEffect(() => {
-    let renderer, scene, camera, animId
-    let meshes = {}
-    let currentExplode = { buffer: 0, coating: 0, cladding: 0, core: 0 }
-    const explodeOffsets = { buffer: 3.5, coating: 2.2, cladding: 1.1, core: 0 }
+    if (!mountRef.current) return
 
-    const init = () => {
+    // Wait one frame so the DOM has fully painted and clientWidth is real
+    const tid = setTimeout(() => {
       if (!mountRef.current) return
 
-      const W = mountRef.current.clientWidth
+      const W = mountRef.current.clientWidth || 700
       const H = 420
 
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
       renderer.setSize(W, H)
       renderer.setPixelRatio(window.devicePixelRatio)
       renderer.setClearColor(0x000000, 0)
       mountRef.current.appendChild(renderer.domElement)
 
-      scene  = new THREE.Scene()
-      camera = new THREE.PerspectiveCamera(45, W / H, 0.1, 100)
+      const scene  = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera(45, W / H, 0.1, 100)
       camera.position.set(0, 3, 14)
       camera.lookAt(0, 0, 0)
 
-      // Lights
       scene.add(new THREE.AmbientLight(0xffffff, 0.4))
       const key = new THREE.DirectionalLight(0xffffff, 1.2)
-      key.position.set(5, 8, 6)
-      scene.add(key)
+      key.position.set(5, 8, 6); scene.add(key)
       const fill = new THREE.DirectionalLight(0x88ffcc, 0.4)
-      fill.position.set(-6, -2, 4)
-      scene.add(fill)
+      fill.position.set(-6, -2, 4); scene.add(fill)
       const rim = new THREE.DirectionalLight(0xffffff, 0.3)
-      rim.position.set(0, -6, -8)
-      scene.add(rim)
+      rim.position.set(0, -6, -8); scene.add(rim)
 
       const fiberLength = 12
       const segments   = 128
+      const meshes     = {}
 
       const makeTube = (innerR, outerR, color, opacity, name) => {
-        const geo  = new THREE.CylinderGeometry(outerR, outerR, fiberLength, segments, 1, false)
-        const mat  = new THREE.MeshPhysicalMaterial({
+        const geo = new THREE.CylinderGeometry(outerR, outerR, fiberLength, segments, 1, false)
+        const mat = new THREE.MeshPhysicalMaterial({
           color, transparent: opacity < 1, opacity,
           roughness: 0.2, metalness: 0.1, side: THREE.DoubleSide,
         })
@@ -186,21 +164,21 @@ export default function FiberViewer3D({ fiberType = 'singlemode' }) {
         mesh.name  = name
 
         if (innerR > 0) {
-          const ringGeo = new THREE.RingGeometry(innerR, outerR, segments)
-          const ringMat = mat.clone()
-          const ringT   = new THREE.Mesh(ringGeo, ringMat)
-          const ringB   = new THREE.Mesh(ringGeo, ringMat)
-          ringT.position.y =  fiberLength / 2; ringT.rotation.x = -Math.PI / 2
-          ringB.position.y = -fiberLength / 2; ringB.rotation.x =  Math.PI / 2
-          mesh.add(ringT, ringB)
+          const rGeo = new THREE.RingGeometry(innerR, outerR, segments)
+          const rMat = mat.clone()
+          const rT   = new THREE.Mesh(rGeo, rMat)
+          const rB   = new THREE.Mesh(rGeo, rMat)
+          rT.position.y =  fiberLength / 2; rT.rotation.x = -Math.PI / 2
+          rB.position.y = -fiberLength / 2; rB.rotation.x =  Math.PI / 2
+          mesh.add(rT, rB)
         } else {
-          const capGeo = new THREE.CircleGeometry(outerR, segments)
-          const capMat = mat.clone()
-          const capT   = new THREE.Mesh(capGeo, capMat)
-          const capB   = new THREE.Mesh(capGeo, capMat)
-          capT.position.y =  fiberLength / 2; capT.rotation.x = -Math.PI / 2
-          capB.position.y = -fiberLength / 2; capB.rotation.x =  Math.PI / 2
-          mesh.add(capT, capB)
+          const cGeo = new THREE.CircleGeometry(outerR, segments)
+          const cMat = mat.clone()
+          const cT   = new THREE.Mesh(cGeo, cMat)
+          const cB   = new THREE.Mesh(cGeo, cMat)
+          cT.position.y =  fiberLength / 2; cT.rotation.x = -Math.PI / 2
+          cB.position.y = -fiberLength / 2; cB.rotation.x =  Math.PI / 2
+          mesh.add(cT, cB)
         }
         return mesh
       }
@@ -215,13 +193,12 @@ export default function FiberViewer3D({ fiberType = 'singlemode' }) {
         const holeR   = 0.18
         const holeGeo = new THREE.CylinderGeometry(holeR, holeR, fiberLength + 0.1, 32)
         const holeMat = new THREE.MeshPhysicalMaterial({ color: 0x001a0a, roughness: 0.1, metalness: 0 })
-        const rings   = [[0.9, 6], [1.5, 12], [2.1, 18]]
-        rings.forEach(([r, n]) => {
+        ;[[0.9,6],[1.5,12],[2.1,18]].forEach(([r, n]) => {
           for (let i = 0; i < n; i++) {
-            const angle = (i / n) * Math.PI * 2
-            const hole  = new THREE.Mesh(holeGeo, holeMat)
-            hole.position.x = Math.cos(angle) * r
-            hole.position.z = Math.sin(angle) * r
+            const a    = (i / n) * Math.PI * 2
+            const hole = new THREE.Mesh(holeGeo, holeMat)
+            hole.position.x = Math.cos(a) * r
+            hole.position.z = Math.sin(a) * r
             meshes.cladding.add(hole)
           }
         })
@@ -229,23 +206,21 @@ export default function FiberViewer3D({ fiberType = 'singlemode' }) {
 
       if (fiberType === 'graded_index') {
         for (let i = 5; i >= 1; i--) {
-          const r        = (i / 5) * cfg.coreRadius * 0.9
-          const ringMesh = makeTube(0, r, new THREE.Color(r / cfg.coreRadius, 0, r / cfg.coreRadius * 0.3), 0.15, 'grad' + i)
-          meshes.core.add(ringMesh)
+          const r = (i / 5) * cfg.coreRadius * 0.9
+          meshes.core.add(makeTube(0, r, new THREE.Color(r / cfg.coreRadius, 0, r / cfg.coreRadius * 0.3), 0.15, 'grad' + i))
         }
       }
 
       Object.values(meshes).forEach(m => scene.add(m))
-      setLoaded(true)
+      onLoaded()
 
-      // ── RAYCASTER ──────────────────────────────────
+      // Raycaster
       const raycaster = new THREE.Raycaster()
       const mouse2d   = new THREE.Vector2()
-
-      const getIntersect = (clientX, clientY) => {
+      const getHit    = (cx, cy) => {
         const rect = renderer.domElement.getBoundingClientRect()
-        mouse2d.x  = ((clientX - rect.left) / rect.width)  * 2 - 1
-        mouse2d.y  = -((clientY - rect.top) / rect.height) * 2 + 1
+        mouse2d.x  = ((cx - rect.left) / rect.width)  * 2 - 1
+        mouse2d.y  = -((cy - rect.top) / rect.height) * 2 + 1
         raycaster.setFromCamera(mouse2d, camera)
         const hits = raycaster.intersectObjects(Object.values(meshes), true)
         if (!hits.length) return null
@@ -254,121 +229,141 @@ export default function FiberViewer3D({ fiberType = 'singlemode' }) {
         return obj.name && meshes[obj.name] ? obj.name : null
       }
 
-      // ── MOUSE DRAG ─────────────────────────────────
-      const onMouseDown = e => {
+      // Mouse events
+      const onMD = e => {
         dragRef.current = { active: true, moved: false, lastX: e.clientX, lastY: e.clientY }
         renderer.domElement.style.cursor = 'grabbing'
       }
-
-      const onMouseMove = e => {
+      const onMM = e => {
         if (dragRef.current.active) {
           const dx = e.clientX - dragRef.current.lastX
           const dy = e.clientY - dragRef.current.lastY
           rotRef.current.y += dx * 0.008
-          rotRef.current.x += dy * 0.005
-          rotRef.current.x  = Math.max(-0.8, Math.min(0.8, rotRef.current.x))
+          rotRef.current.x  = Math.max(-0.8, Math.min(0.8, rotRef.current.x + dy * 0.005))
           dragRef.current.lastX = e.clientX
           dragRef.current.lastY = e.clientY
           dragRef.current.moved = true
           return
         }
-        const name = getIntersect(e.clientX, e.clientY)
+        const name = getHit(e.clientX, e.clientY)
         hoveredRef.current = name
-        setHovered(name)
+        onHover(name)
         renderer.domElement.style.cursor = name ? 'pointer' : 'grab'
       }
-
-      const onMouseUp = e => {
-        if (!dragRef.current.moved) {
-          const name = getIntersect(e.clientX, e.clientY)
-          setActive(a => a === name ? null : name)
-        }
+      const onMU = e => {
+        if (!dragRef.current.moved) onSelect(getHit(e.clientX, e.clientY))
         dragRef.current.active = false
         dragRef.current.moved  = false
         renderer.domElement.style.cursor = 'grab'
       }
-
-      const onMouseLeave = () => {
+      const onML = () => {
         dragRef.current.active = false
         dragRef.current.moved  = false
-        renderer.domElement.style.cursor = 'grab'
       }
 
-      renderer.domElement.addEventListener('mousedown',  onMouseDown)
-      renderer.domElement.addEventListener('mousemove',  onMouseMove)
-      renderer.domElement.addEventListener('mouseup',    onMouseUp)
-      renderer.domElement.addEventListener('mouseleave', onMouseLeave)
+      renderer.domElement.addEventListener('mousedown',  onMD)
+      renderer.domElement.addEventListener('mousemove',  onMM)
+      renderer.domElement.addEventListener('mouseup',    onMU)
+      renderer.domElement.addEventListener('mouseleave', onML)
 
-      // ── KEYBOARD ROTATION ──────────────────────────
+      // Keyboard
       const onKey = e => {
-        const speed = 0.08
-        if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
-          e.preventDefault()
-          if (e.key === 'ArrowLeft')  rotRef.current.y -= speed
-          if (e.key === 'ArrowRight') rotRef.current.y += speed
-          if (e.key === 'ArrowUp')    rotRef.current.x = Math.max(-0.8, rotRef.current.x - speed)
-          if (e.key === 'ArrowDown')  rotRef.current.x = Math.min( 0.8, rotRef.current.x + speed)
-        }
+        if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return
+        e.preventDefault()
+        const s = 0.08
+        if (e.key === 'ArrowLeft')  rotRef.current.y -= s
+        if (e.key === 'ArrowRight') rotRef.current.y += s
+        if (e.key === 'ArrowUp')    rotRef.current.x = Math.max(-0.8, rotRef.current.x - s)
+        if (e.key === 'ArrowDown')  rotRef.current.x = Math.min( 0.8, rotRef.current.x + s)
       }
       window.addEventListener('keydown', onKey)
 
-      // ── ANIMATION LOOP ─────────────────────────────
+      // Explode state
+      const currentExplode  = { buffer: 0, coating: 0, cladding: 0, core: 0 }
+      const explodeOffsets  = { buffer: 3.5, coating: 2.2, cladding: 1.1, core: 0 }
+
+      // Animation loop
+      let animId
       const animate = () => {
         animId = requestAnimationFrame(animate)
-
-        if (autoRef.current && !dragRef.current.active) {
-          rotRef.current.y += 0.006
-        }
-
+        if (autoRef.current && !dragRef.current.active) rotRef.current.y += 0.006
         Object.values(meshes).forEach(m => {
           m.rotation.y = rotRef.current.y
           m.rotation.x = rotRef.current.x
         })
-
         LAYERS.forEach(name => {
           const target = explodeRef.current ? explodeOffsets[name] : 0
           currentExplode[name] += (target - currentExplode[name]) * 0.08
-          const offset = currentExplode[name]
-          const dir    = name === 'core' ? 0 : name === 'cladding' ? 1 : name === 'coating' ? 2 : 3
-          meshes[name].position.x = offset * (dir - 1.5) * 0.55
+          const dir = name === 'core' ? 0 : name === 'cladding' ? 1 : name === 'coating' ? 2 : 3
+          meshes[name].position.x = currentExplode[name] * (dir - 1.5) * 0.55
         })
-
         LAYERS.forEach(name => {
           const mat = meshes[name].material
           if (!mat) return
           if (!mat.emissive) mat.emissive = new THREE.Color(0)
           mat.emissiveIntensity = hoveredRef.current === name ? 0.18 : 0
         })
-
         renderer.render(scene, camera)
       }
       animate()
 
-      // Store cleanup refs
-      sceneRef.current._cleanup = () => {
-        renderer.domElement.removeEventListener('mousedown',  onMouseDown)
-        renderer.domElement.removeEventListener('mousemove',  onMouseMove)
-        renderer.domElement.removeEventListener('mouseup',    onMouseUp)
-        renderer.domElement.removeEventListener('mouseleave', onMouseLeave)
-        window.removeEventListener('keydown', onKey)
+      // Cleanup
+      mountRef.current._destroy = () => {
         cancelAnimationFrame(animId)
+        renderer.domElement.removeEventListener('mousedown',  onMD)
+        renderer.domElement.removeEventListener('mousemove',  onMM)
+        renderer.domElement.removeEventListener('mouseup',    onMU)
+        renderer.domElement.removeEventListener('mouseleave', onML)
+        window.removeEventListener('keydown', onKey)
         renderer.dispose()
         if (mountRef.current && renderer.domElement.parentNode === mountRef.current) {
           mountRef.current.removeChild(renderer.domElement)
         }
       }
+    }, 60) // 60ms delay — lets DOM paint first
+
+    return () => {
+      clearTimeout(tid)
+      mountRef.current?._destroy?.()
     }
+  }, []) // empty deps — this component fully remounts on fiberType change via key prop
 
-    init()
-    return () => { sceneRef.current._cleanup && sceneRef.current._cleanup() }
-  }, [fiberType])
+  return (
+    <div
+      ref={mountRef}
+      style={{
+        width: '100%', height: 420,
+        borderRadius: 10, overflow: 'hidden',
+        border: '1px solid rgba(0,255,136,0.1)',
+        background: 'radial-gradient(ellipse at 50% 40%, #0a1f14 0%, #050f0a 80%)',
+        cursor: 'grab',
+      }}
+    />
+  )
+}
 
-  const activeInfo = active ? {
-    buffer:   cfg.bufferDesc,
-    coating:  cfg.coatingDesc,
-    cladding: cfg.claddingDesc,
-    core:     cfg.coreDesc,
-  }[active] : null
+// ── Main exported component ───────────────────────
+export default function FiberViewer3D({ fiberType = 'singlemode' }) {
+  const [active,      setActive]      = useState(null)
+  const [hovered,     setHovered]     = useState(null)
+  const [autoRotate,  setAutoRotate]  = useState(true)
+  const [exploded,    setExploded]    = useState(false)
+  const [loaded,      setLoaded]      = useState(false)
+
+  const autoRef    = useRef(true)
+  const explodeRef = useRef(false)
+  const rotRef     = useRef({ x: 0.3, y: 0 })
+  const dragRef    = useRef({ active: false, moved: false, lastX: 0, lastY: 0 })
+  const hoveredRef = useRef(null)
+
+  // Keep refs in sync with state
+  useEffect(() => { autoRef.current    = autoRotate }, [autoRotate])
+  useEffect(() => { explodeRef.current = exploded   }, [exploded])
+
+  // Reset loaded flag when fiber type changes so spinner shows briefly
+  useEffect(() => { setLoaded(false) }, [fiberType])
+
+  const cfg = FIBER_CONFIGS[fiberType] || FIBER_CONFIGS.singlemode
 
   const layerColors = {
     core:     `#${cfg.coreColor.toString(16).padStart(6,'0')}`,
@@ -377,9 +372,17 @@ export default function FiberViewer3D({ fiberType = 'singlemode' }) {
     buffer:   '#334155',
   }
 
+  const activeInfo = active ? {
+    buffer:   cfg.bufferDesc,
+    coating:  cfg.coatingDesc,
+    cladding: cfg.claddingDesc,
+    core:     cfg.coreDesc,
+  }[active] : null
+
   return (
     <div className="glass-card p-5" style={{ animation: 'fadeUp 0.5s ease forwards' }}>
 
+      {/* Header */}
       <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <div style={{ width: 3, height: 24, background: 'linear-gradient(180deg,#00ff88,#f59e0b)', borderRadius: 2 }} />
@@ -414,26 +417,46 @@ export default function FiberViewer3D({ fiberType = 'singlemode' }) {
         </div>
       </div>
 
-      <div
-        ref={mountRef}
-        style={{
-          width: '100%', height: 420,
-          borderRadius: 10, overflow: 'hidden',
-          border: '1px solid rgba(0,255,136,0.1)',
-          background: 'radial-gradient(ellipse at 50% 40%, #0a1f14 0%, #050f0a 80%)',
-          cursor: 'grab',
-        }}
-      />
+      {/* Canvas wrapper — relative so spinner can overlay */}
+      <div style={{ position: 'relative' }}>
+        {/* key={fiberType} forces a full unmount+remount when fiber type changes */}
+        <ThreeCanvas
+          key={fiberType}
+          fiberType={fiberType}
+          cfg={cfg}
+          autoRef={autoRef}
+          explodeRef={explodeRef}
+          rotRef={rotRef}
+          dragRef={dragRef}
+          hoveredRef={hoveredRef}
+          onLoaded={() => setLoaded(true)}
+          onHover={name => setHovered(name)}
+          onSelect={name => setActive(a => a === name ? null : name)}
+        />
 
-      {!loaded && (
-        <div style={{
-          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: '#050f0a', borderRadius: 10,
-        }}>
-          <div className="font-mono text-xs tracking-widest" style={{ color: '#2d5a3d' }}>Loading 3D scene...</div>
-        </div>
-      )}
+        {/* Loading spinner overlay */}
+        {!loaded && (
+          <div style={{
+            position: 'absolute', inset: 0,
+            display: 'flex', flexDirection: 'column',
+            alignItems: 'center', justifyContent: 'center',
+            background: 'rgba(5,15,10,0.92)', borderRadius: 10,
+          }}>
+            <div style={{
+              width: 36, height: 36, borderRadius: '50%',
+              border: '2px solid rgba(0,255,136,0.15)',
+              borderTopColor: '#00ff88',
+              animation: 'spin-slow 0.8s linear infinite',
+              marginBottom: 12,
+            }} />
+            <div className="font-mono text-xs tracking-widest" style={{ color: '#2d5a3d' }}>
+              Loading 3D scene...
+            </div>
+          </div>
+        )}
+      </div>
 
+      {/* Layer buttons */}
       <div className="flex flex-wrap gap-2 mt-4">
         {LAYERS.slice().reverse().map(name => (
           <button
@@ -456,6 +479,7 @@ export default function FiberViewer3D({ fiberType = 'singlemode' }) {
         ))}
       </div>
 
+      {/* Info panel */}
       {activeInfo && (
         <div className="mt-3 p-4 rounded-xl font-mono text-xs leading-relaxed"
           style={{
