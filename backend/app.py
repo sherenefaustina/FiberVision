@@ -3,12 +3,13 @@ from flask_cors import CORS
 from loss_calculator import get_total_loss
 
 app = Flask(__name__)
-CORS(app)
+
+# Allow ALL origins — fixes the Vercel → Render connection
+CORS(app, resources={r"/*": {"origins": "*"}})
 
 @app.route('/calculate-loss', methods=['POST'])
 def calculate_loss():
     data = request.get_json()
-
     try:
         fiber_type  = data['fiber_type']
         length      = float(data['length'])

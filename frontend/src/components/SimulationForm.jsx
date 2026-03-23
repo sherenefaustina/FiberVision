@@ -188,7 +188,7 @@ export default function SimulationForm({ onResult }) {
     setError('')
     setLoading(true)
     try {
-      const res = await axios.post('http://localhost:5000/calculate-loss', {
+      const res = await axios.post('https://fibervision-backend.onrender.com/calculate-loss', {
         ...form,
         length:      parseFloat(form.length),
         wavelength:  parseFloat(form.wavelength),
